@@ -266,6 +266,8 @@ jobs:
           Build-One 'scylla\Scylla\Scylla.vcxproj' 'Win32'
           Build-One 'scylla\HookLibrary\HookLibrary.vcxproj' 'x64'
           Build-One 'scylla\HookLibrary\HookLibrary.vcxproj' 'Win32'
+          Build-One 'scylla\3rdparty\distorm\distorm.vcxproj' 'x64'
+          Build-One 'scylla\3rdparty\distorm\distorm.vcxproj' 'Win32'
           Build-One 'scylla\InjectorCLI\InjectorCLI.vcxproj' 'x64'
           Build-One 'scylla\InjectorCLI\InjectorCLI.vcxproj' 'Win32'
           Build-One 'scylla\ScyllaHideIDAServer\ScyllaHideIDAServer.vcxproj' 'x64'
