@@ -197,6 +197,7 @@ jobs:
           git -C scylla fetch --depth 1 origin ${{ env.SCYLLA_SHA }}
           git -C scylla checkout --detach FETCH_HEAD
           Copy-Item scripts/scylla/Directory.Build.props scylla/Directory.Build.props
+          Copy-Item scripts/scylla/Directory.Build.targets scylla/Directory.Build.targets
           $cpp = 'scylla/ScyllaHideIDAProPlugin/ScyllaHideIDAProPlugin.cpp'
           $text = Get-Content -LiteralPath $cpp | Where-Object { $_ -notmatch 'pragma comment\(lib' }
           Set-Content -LiteralPath $cpp -Value $text -Encoding utf8
@@ -205,6 +206,23 @@ jobs:
           $xml = [regex]::Replace($xml, '<IncludePath>[^<]*</IncludePath>', '<IncludePath>$(IDA_SDK)\include;$(IncludePath)</IncludePath>')
           $xml = [regex]::Replace($xml, '<LibraryPath>[^<]*</LibraryPath>', '<LibraryPath>$(IDA_SDK)\lib\x64_win_64;$(LibraryPath)</LibraryPath>')
           [IO.File]::WriteAllText((Resolve-Path $proj), $xml)
+          $version = [IO.File]::ReadAllText((Resolve-Path 'scylla/Scylla/Version.h'))
+          $version = $version.Replace('#define STRW(x) L#x', "#define STRW_PASTE(s) L##s`r`n#define STRW(x) STRW_PASTE(#x)")
+          [IO.File]::WriteAllText((Resolve-Path 'scylla/Scylla/Version.h'), $version)
+          $hash = (git -C scylla rev-parse --short HEAD).Trim()
+          $year = Get-Date -Format yyyy
+          $stamp = Get-Date -Format 'yyyy-MM-dd HH:mm'
+          $scm = @(
+            '#pragma once'
+            '#define GIT_VERSION_NUMBER 1'
+            "#define GIT_SHORT_HASH_A `"$hash`""
+            "#define GIT_SHORT_HASH_W L`"$hash`""
+            "#define COMPILE_DATE_A `"$stamp`""
+            "#define COMPILE_DATE_W L`"$stamp`""
+            "#define COMPILE_YEAR_A `"$year`""
+            "#define COMPILE_YEAR_W L`"$year`""
+          ) -join "`r`n"
+          Set-Content -LiteralPath 'scylla/SCMRevGen/scmrev.h' -Value $scm -Encoding ascii
           Write-Output 'pointed the IDA plugin at the public SDK'
 
       - name: 检查语法并编译 ScyllaHide 与 idahide 依赖

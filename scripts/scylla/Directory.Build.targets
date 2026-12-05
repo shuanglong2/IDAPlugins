@@ -1,0 +1,7 @@
+<Project>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalOptions>%(AdditionalOptions) /Zc:preprocessor-</AdditionalOptions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+</Project>
