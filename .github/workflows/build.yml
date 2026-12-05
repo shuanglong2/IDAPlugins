@@ -231,7 +231,14 @@ jobs:
             "#define COMPILE_YEAR_W L`"$year`""
           ) -join "`r`n"
           Set-Content -LiteralPath 'scylla/SCMRevGen/scmrev.h' -Value $scm -Encoding ascii
-          Select-String -Path 'scylla/Scylla/Version.h' -Pattern 'VERSION_STRING_' | ForEach-Object { $_.Line }
+          Get-ChildItem scylla -Recurse -Filter *.rc | ForEach-Object {
+            $rc = [IO.File]::ReadAllText($_.FullName)
+            $next = $rc.Replace('afxres.h', 'winres.h')
+            if ($next -ne $rc) {
+              [IO.File]::WriteAllText($_.FullName, $next)
+              Write-Output "resource header $($_.FullName)"
+            }
+          }
           Write-Output 'pointed the IDA plugin at the public SDK'
 
       - name: 检查语法并编译 ScyllaHide 与 idahide 依赖
