@@ -12,6 +12,7 @@ on:
           - codexplorer
           - scyllahide
           - augur
+          - haruspex
 
 permissions:
   contents: read
@@ -22,10 +23,11 @@ env:
   CODEX_SHA: dc48267360ca06c494b234f30f6764499c27c1e9
   SCYLLA_SHA: 7e919815003dbd6a312e38913d333186a71922e0
   AUGUR_SHA: db9cfd58aba10a29129b1a051f2f3a72006edffc
+  HARUSPEX_SHA: a5a79be3e6e2aef18fd74221f7077f692b725442
 
 jobs:
   sdk:
-    if: inputs.target != 'augur'
+    if: inputs.target == 'sigmaker' || inputs.target == 'codexplorer' || inputs.target == 'scyllahide'
     runs-on: windows-2025
     steps:
       - name: 缓存 IDA SDK
@@ -389,4 +391,69 @@ jobs:
         with:
           name: augur
           path: augur-src/target/release/augur.exe
+          if-no-files-found: error
+
+  haruspex:
+    if: inputs.target == 'haruspex'
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 获取 haruspex 源码
+        shell: pwsh
+        run: |
+          git init haruspex-src
+          git -C haruspex-src remote add origin https://github.com/0xdea/haruspex.git
+          git -C haruspex-src fetch --depth 1 origin ${{ env.HARUSPEX_SHA }}
+          git -C haruspex-src checkout --detach FETCH_HEAD
+
+      - name: 准备 Rust
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
+        with:
+          toolchain: stable
+          cache: true
+          working-directory: haruspex-src
+
+      - name: 恢复 LLVM 缓存
+        id: llvm-cache
+        uses: actions/cache@v4
+        with:
+          path: llvm-22
+          key: llvm-22.1.8-win64
+
+      - name: 安装 LLVM
+        if: steps.llvm-cache.outputs.cache-hit != 'true'
+        uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
+        with:
+          version: "22.1.8"
+          force-url: "https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/LLVM-22.1.8-win64.exe"
+          directory: ${{ github.workspace }}/llvm-22
+
+      - name: 设置 LIBCLANG_PATH
+        shell: pwsh
+        run: |
+          $dll = Get-ChildItem llvm-22 -Recurse -Filter libclang.dll | Select-Object -First 1
+          if (-not $dll) { throw 'libclang.dll was not installed' }
+          "LIBCLANG_PATH=$($dll.DirectoryName)" >> $env:GITHUB_ENV
+          $dll.DirectoryName >> $env:GITHUB_PATH
+          Write-Output $dll.FullName
+
+      - name: 检查语法并编译 haruspex
+        shell: pwsh
+        run: |
+          cargo build --release --locked --manifest-path haruspex-src/Cargo.toml *> haruspex-build.log
+          $code = $LASTEXITCODE
+          Get-Content haruspex-build.log
+          Write-Output '--- 语法检查 ---'
+          $errors = @(Select-String -Path haruspex-build.log -Pattern '^error(\[|:)')
+          $warnings = @(Select-String -Path haruspex-build.log -Pattern '^warning(\[|:)')
+          $errors | Select-Object -First 40 | ForEach-Object { $_.Line }
+          Write-Output ("errors={0} warnings={1}" -f $errors.Count, $warnings.Count)
+          if ($code -ne 0) { throw "haruspex build failed: $code" }
+          if (-not (Test-Path 'haruspex-src/target/release/haruspex.exe')) { throw 'haruspex.exe was not produced' }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: haruspex
+          path: haruspex-src/target/release/haruspex.exe
           if-no-files-found: error
