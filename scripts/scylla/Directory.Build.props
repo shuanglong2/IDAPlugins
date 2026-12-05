@@ -4,6 +4,7 @@
       <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory);$(IDA_SDK)\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
       <WarningLevel>Level3</WarningLevel>
+      <AdditionalOptions>/Zc:preprocessor- %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
       <AdditionalLibraryDirectories>$(IDA_SDK)\lib\x64_win_64;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
