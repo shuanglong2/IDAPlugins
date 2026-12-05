@@ -30,6 +30,11 @@ if ($cmakeNew -notmatch 'add_ida_plugin\(HexRaysCodeXplorer NOEA32') {
 }
 [System.IO.File]::WriteAllText($cmakePath, $cmakeNew.Replace("`n", "`r`n"))
 
+$placePath = Join-Path $SourceRoot 'src\HexRaysCodeXplorer\reconstructed_place_t.h'
+$placeText = Get-Content -LiteralPath $placePath -Raw
+if ($placeText -notmatch 'ulong own_offset') { throw 'reconstructed_place_t.h: ulong own_offset not found' }
+[System.IO.File]::WriteAllText($placePath, $placeText.Replace('ulong own_offset', 'uint32 own_offset'))
+
 $findText = Convert-Newlines (Get-Content -LiteralPath $findPath -Raw)
 $marker = '    set(ida_lib_dir ${IdaSdk_DIR}/lib/x64_win_vc_${target_bits})'
 $inserted = @(

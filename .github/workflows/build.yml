@@ -77,9 +77,9 @@ jobs:
           }
           New-Item -ItemType Directory -Force -Path 'sigmaker/SDK' | Out-Null
           $dest = Join-Path (Resolve-Path 'sigmaker').Path 'SDK\9'
-          if (Test-Path $dest) { cmd /c "rmdir `"$dest`"" }
+          if (Test-Path $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
           cmd /c "mklink /J `"$dest`" `"$sdk`""
-          if ($LASTEXITCODE -ne 0) { throw 'SDK junction failed' }
+          if ($LASTEXITCODE -ne 0) { throw "SDK junction failed: $LASTEXITCODE" }
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $props = & $vswhere -latest -find 'MSBuild\Microsoft\VC\*\Platforms\x64\PlatformToolsets\v143\Toolset.props'
           if ($props) { $toolset = 'v143' } else { $toolset = 'v144' }
