@@ -28,6 +28,10 @@ $cmakeNew = $cmakeNew.Replace(
 if ($cmakeNew -notmatch 'add_ida_plugin\(HexRaysCodeXplorer NOEA32') {
     throw 'CMakeLists.txt: NOEA32 was not applied'
 }
+if ($cmakeNew -notmatch 'project\(HexRaysCodeXplorer CXX\)') { throw 'CMakeLists.txt: project() not found' }
+$cmakeNew = $cmakeNew.Replace(
+    "project(HexRaysCodeXplorer CXX)`n",
+    "project(HexRaysCodeXplorer CXX)`nadd_definitions(-D__MAKEDLL__)`n")
 [System.IO.File]::WriteAllText($cmakePath, $cmakeNew.Replace("`n", "`r`n"))
 
 $placePath = Join-Path $SourceRoot 'src\HexRaysCodeXplorer\reconstructed_place_t.h'
