@@ -1,9 +1,17 @@
 name: ida95
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      target:
+        description: 要编译的目标
+        required: true
+        type: choice
+        options:
+          - sigmaker
+          - codexplorer
+          - scyllahide
+          - augur
 
 permissions:
   contents: read
@@ -13,9 +21,11 @@ env:
   SIGMAKER_SHA: ec2f1f669388b8cccab2e036f369365e94c63ec4
   CODEX_SHA: dc48267360ca06c494b234f30f6764499c27c1e9
   SCYLLA_SHA: 7e919815003dbd6a312e38913d333186a71922e0
+  AUGUR_SHA: db9cfd58aba10a29129b1a051f2f3a72006edffc
 
 jobs:
   sdk:
+    if: inputs.target != 'augur'
     runs-on: windows-2025
     steps:
       - name: 缓存 IDA SDK
@@ -38,6 +48,7 @@ jobs:
 
   sigmaker:
     needs: sdk
+    if: inputs.target == 'sigmaker'
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
@@ -114,6 +125,7 @@ jobs:
 
   codexplorer:
     needs: sdk
+    if: inputs.target == 'codexplorer'
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
@@ -173,6 +185,7 @@ jobs:
 
   scyllahide:
     needs: sdk
+    if: inputs.target == 'scyllahide'
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
@@ -311,4 +324,69 @@ jobs:
         with:
           name: scyllahide-idahide
           path: dist/scyllahide
+          if-no-files-found: error
+
+  augur:
+    if: inputs.target == 'augur'
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 获取 augur 源码
+        shell: pwsh
+        run: |
+          git init augur-src
+          git -C augur-src remote add origin https://github.com/0xdea/augur.git
+          git -C augur-src fetch --depth 1 origin ${{ env.AUGUR_SHA }}
+          git -C augur-src checkout --detach FETCH_HEAD
+
+      - name: 准备 Rust
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
+        with:
+          toolchain: stable
+          cache: true
+          working-directory: augur-src
+
+      - name: 恢复 LLVM 缓存
+        id: llvm-cache
+        uses: actions/cache@v4
+        with:
+          path: llvm-22
+          key: llvm-22.1.8-win64
+
+      - name: 安装 LLVM
+        if: steps.llvm-cache.outputs.cache-hit != 'true'
+        uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
+        with:
+          version: "22.1.8"
+          force-url: "https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/LLVM-22.1.8-win64.exe"
+          directory: ${{ github.workspace }}/llvm-22
+
+      - name: 设置 LIBCLANG_PATH
+        shell: pwsh
+        run: |
+          $dll = Get-ChildItem llvm-22 -Recurse -Filter libclang.dll | Select-Object -First 1
+          if (-not $dll) { throw 'libclang.dll was not installed' }
+          "LIBCLANG_PATH=$($dll.DirectoryName)" >> $env:GITHUB_ENV
+          $dll.DirectoryName >> $env:GITHUB_PATH
+          Write-Output $dll.FullName
+
+      - name: 检查语法并编译 augur
+        shell: pwsh
+        run: |
+          cargo build --release --locked --manifest-path augur-src/Cargo.toml *> augur-build.log
+          $code = $LASTEXITCODE
+          Get-Content augur-build.log
+          Write-Output '--- 语法检查 ---'
+          $errors = @(Select-String -Path augur-build.log -Pattern '^error(\[|:)')
+          $warnings = @(Select-String -Path augur-build.log -Pattern '^warning(\[|:)')
+          $errors | Select-Object -First 40 | ForEach-Object { $_.Line }
+          Write-Output ("errors={0} warnings={1}" -f $errors.Count, $warnings.Count)
+          if ($code -ne 0) { throw "augur build failed: $code" }
+          if (-not (Test-Path 'augur-src/target/release/augur.exe')) { throw 'augur.exe was not produced' }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: augur
+          path: augur-src/target/release/augur.exe
           if-no-files-found: error

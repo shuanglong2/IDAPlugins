@@ -9,5 +9,6 @@ IDA Pro 9.5 插件. 已有 9.5 构建的直接使用上游发布包. 没有 9.5 
 | Hex-Rays CodeXplorer | 本仓库 Actions, 源码 [REhints/HexRaysCodeXplorer](https://github.com/REhints/HexRaysCodeXplorer) `dc482673` |
 | SigMaker | 本仓库 Actions, 源码 [A200K/IDA-Pro-SigMaker](https://github.com/A200K/IDA-Pro-SigMaker) `ec2f1f66` |
 | ScyllaHide / idahide | 本仓库 Actions, 源码 [TKazer/ScyllaHide-For-IDA9.0RC](https://github.com/TKazer/ScyllaHide-For-IDA9.0RC) `7e919815`, 按 IDA SDK 9.5 编译 |
+| augur | 本仓库 Actions, 源码 [0xdea/augur](https://github.com/0xdea/augur) `v1.2.1` (`db9cfd58`). 这是命令行程序, 产物是 `augur.exe`, 不放进 IDA 的 plugins 目录 |
 
-编译产物在 Actions 的 artifact 里. 安装位置是 `%APPDATA%\Hex-Rays\IDA Pro\plugins`, 不覆盖 IDA 安装目录里的官方插件.
+Actions 只在手动触发时编译, 每次选择一个目标. 插件产物在 artifact 里, 安装位置是 `%APPDATA%\Hex-Rays\IDA Pro\plugins`, 不覆盖 IDA 安装目录里的官方插件.
