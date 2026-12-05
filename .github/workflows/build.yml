@@ -1,0 +1,171 @@
+name: ida95
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  IDA_SDK_TAG: v9.5.0-release
+  SIGMAKER_SHA: ec2f1f669388b8cccab2e036f369365e94c63ec4
+  CODEX_SHA: dc48267360ca06c494b234f30f6764499c27c1e9
+
+jobs:
+  sdk:
+    runs-on: windows-2025
+    steps:
+      - name: 缓存 IDA SDK
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: sdk
+          key: ida-sdk-${{ env.IDA_SDK_TAG }}-include-x64_win_64
+
+      - name: 下载 IDA SDK
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse --branch ${{ env.IDA_SDK_TAG }} https://github.com/HexRaysSA/ida-sdk.git sdk
+          git -C sdk sparse-checkout set src/include src/lib/x64_win_64
+          foreach ($p in @('sdk/src/include/pro.h','sdk/src/include/hexrays.hpp','sdk/src/lib/x64_win_64/ida.lib')) {
+            if (-not (Test-Path $p)) { throw "SDK file missing: $p" }
+          }
+          Write-Output "IDA SDK ${{ env.IDA_SDK_TAG }} ready"
+
+  sigmaker:
+    needs: sdk
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 恢复 IDA SDK 缓存
+        uses: actions/cache/restore@v4
+        with:
+          path: sdk
+          key: ida-sdk-${{ env.IDA_SDK_TAG }}-include-x64_win_64
+          fail-on-cache-miss: true
+
+      - name: 设置 MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: 获取 SigMaker 源码
+        shell: pwsh
+        run: |
+          git init sigmaker
+          git -C sigmaker remote add origin https://github.com/A200K/IDA-Pro-SigMaker.git
+          git -C sigmaker fetch --depth 1 origin ${{ env.SIGMAKER_SHA }}
+          git -C sigmaker checkout --detach FETCH_HEAD
+          git -C sigmaker submodule update --init --depth 1
+          if (-not (Test-Path 'sigmaker/IDA Pro SigMaker/signature/include')) {
+            throw 'signature submodule missing'
+          }
+
+      - name: 接上 9.5 SDK 的库目录
+        shell: pwsh
+        run: |
+          $sdk = (Resolve-Path 'sdk/src').Path
+          $lib = Join-Path $sdk 'lib'
+          $link = Join-Path $lib 'x64_win_vc_64'
+          if (-not (Test-Path $link)) {
+            cmd /c "mklink /J `"$link`" `"$(Join-Path $lib 'x64_win_64')`""
+            if ($LASTEXITCODE -ne 0) { throw 'mklink failed' }
+          }
+          New-Item -ItemType Directory -Force -Path 'sigmaker/SDK' | Out-Null
+          $dest = Join-Path (Resolve-Path 'sigmaker').Path 'SDK\9'
+          if (Test-Path $dest) { cmd /c "rmdir `"$dest`"" }
+          cmd /c "mklink /J `"$dest`" `"$sdk`""
+          if ($LASTEXITCODE -ne 0) { throw 'SDK junction failed' }
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $props = & $vswhere -latest -find 'MSBuild\Microsoft\VC\*\Platforms\x64\PlatformToolsets\v143\Toolset.props'
+          if ($props) { $toolset = 'v143' } else { $toolset = 'v144' }
+          Set-Content -Path toolset.txt -Value $toolset -Encoding ascii
+          Write-Output "PlatformToolset=$toolset"
+
+      - name: 检查语法并编译 SigMaker
+        shell: pwsh
+        run: |
+          $toolset = (Get-Content toolset.txt -Raw).Trim()
+          $log = 'sigmaker-build.log'
+          msbuild 'sigmaker\IDA Pro SigMaker.sln' /nologo /m /v:minimal /p:Configuration='IDA 9 Plugin' /p:Platform=x64 /p:PlatformToolset=$toolset /fl "/flp:logfile=$log;verbosity=normal"
+          $code = $LASTEXITCODE
+          Write-Output '--- 语法检查 ---'
+          if (Test-Path $log) {
+            Select-String -Path $log -Pattern ': error |: warning ' | Select-Object -First 80 | ForEach-Object { $_.Line }
+            $errors = @(Select-String -Path $log -Pattern ': error ')
+            $warnings = @(Select-String -Path $log -Pattern ': warning ')
+            Write-Output ("errors={0} warnings={1}" -f $errors.Count, $warnings.Count)
+          }
+          if ($code -ne 0) { throw "SigMaker build failed: $code" }
+          $dll = 'sigmaker\x64\SigMaker9_64.dll'
+          if (-not (Test-Path $dll)) { throw "output missing: $dll" }
+          Write-Output "built $dll"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SigMaker9_64
+          path: sigmaker/x64/SigMaker9_64.dll
+          if-no-files-found: error
+
+  codexplorer:
+    needs: sdk
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 恢复 IDA SDK 缓存
+        uses: actions/cache/restore@v4
+        with:
+          path: sdk
+          key: ida-sdk-${{ env.IDA_SDK_TAG }}-include-x64_win_64
+          fail-on-cache-miss: true
+
+      - name: 设置 MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: 获取 CodeXplorer 源码
+        shell: pwsh
+        run: |
+          git init codexplorer
+          git -C codexplorer remote add origin https://github.com/REhints/HexRaysCodeXplorer.git
+          git -C codexplorer fetch --depth 1 origin ${{ env.CODEX_SHA }}
+          git -C codexplorer checkout --detach FETCH_HEAD
+
+      - name: 适配 IDA 9.5 SDK
+        shell: pwsh
+        run: ./scripts/patch-codexplorer.ps1 -SourceRoot (Resolve-Path codexplorer).Path
+
+      - name: 检查语法并编译 CodeXplorer
+        shell: pwsh
+        run: |
+          $sdk = (Resolve-Path 'sdk/src').Path
+          if (Get-Command ninja -ErrorAction SilentlyContinue) { $gen = 'Ninja' } else { $gen = 'NMake Makefiles' }
+          Write-Output "generator=$gen"
+          cmake -S 'codexplorer/src/HexRaysCodeXplorer' -B 'codexplorer/build' -G "$gen" -DCMAKE_BUILD_TYPE=Release "-DIdaSdk_ROOT_DIR=$sdk" "-DHexRaysSdk_ROOT_DIR=$sdk"
+          if ($LASTEXITCODE -ne 0) { throw "cmake configure failed: $LASTEXITCODE" }
+          cmake --build 'codexplorer/build' --config Release --verbose *> codexplorer-build.log
+          $code = $LASTEXITCODE
+          Get-Content codexplorer-build.log
+          Write-Output '--- 语法检查 ---'
+          $errors = @(Select-String -Path codexplorer-build.log -Pattern ': error |error C\d+')
+          $warnings = @(Select-String -Path codexplorer-build.log -Pattern ': warning |warning C\d+')
+          $errors | Select-Object -First 40 | ForEach-Object { $_.Line }
+          Write-Output ("errors={0} warnings={1}" -f $errors.Count, $warnings.Count)
+          if ($code -ne 0) { throw "CodeXplorer build failed: $code" }
+          $dll = Get-ChildItem 'codexplorer/build' -Recurse -Filter 'HexRaysCodeXplorer64.dll' | Select-Object -First 1
+          if (-not $dll) { throw 'HexRaysCodeXplorer64.dll was not produced' }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item $dll.FullName dist/HexRaysCodeXplorer64.dll
+          Write-Output "built $($dll.FullName)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HexRaysCodeXplorer64
+          path: dist/HexRaysCodeXplorer64.dll
+          if-no-files-found: error
