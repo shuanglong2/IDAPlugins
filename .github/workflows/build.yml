@@ -200,7 +200,12 @@ jobs:
           $cpp = 'scylla/ScyllaHideIDAProPlugin/ScyllaHideIDAProPlugin.cpp'
           $text = Get-Content -LiteralPath $cpp | Where-Object { $_ -notmatch 'pragma comment\(lib' }
           Set-Content -LiteralPath $cpp -Value $text -Encoding utf8
-          Write-Output 'removed hardcoded ida.lib pragma'
+          $proj = 'scylla/ScyllaHideIDAProPlugin/ScyllaHideIDAProPlugin.vcxproj'
+          $xml = [IO.File]::ReadAllText((Resolve-Path $proj))
+          $xml = [regex]::Replace($xml, '<IncludePath>[^<]*</IncludePath>', '<IncludePath>$(IDA_SDK)\include;$(IncludePath)</IncludePath>')
+          $xml = [regex]::Replace($xml, '<LibraryPath>[^<]*</LibraryPath>', '<LibraryPath>$(IDA_SDK)\lib\x64_win_64;$(LibraryPath)</LibraryPath>')
+          [IO.File]::WriteAllText((Resolve-Path $proj), $xml)
+          Write-Output 'pointed the IDA plugin at the public SDK'
 
       - name: 检查语法并编译 ScyllaHide 与 idahide 依赖
         shell: pwsh
@@ -209,15 +214,20 @@ jobs:
           $has143 = & $vswhere -latest -find 'MSBuild\Microsoft\VC\*\Platforms\x64\PlatformToolsets\v143\Toolset.props'
           if ($has143) { $toolset = 'v143' } else { $toolset = 'v144' }
           $sdk = (Resolve-Path 'sdk/src').Path
+          $solutionDir = (Resolve-Path 'scylla').Path + '\'
           Write-Output "PlatformToolset=$toolset"
-          $logs = @()
           function Build-One([string]$proj, [string]$platform) {
             $name = [IO.Path]::GetFileNameWithoutExtension($proj)
             $log = "$name-$platform.log"
             Write-Output "---- $name $platform ----"
-            msbuild $proj /nologo /m /v:minimal /p:Configuration=Release /p:Platform=$platform /p:PlatformToolset=$toolset "/p:IDA_SDK=$sdk" /fl "/flp:logfile=$log;verbosity=normal"
-            if ($LASTEXITCODE -ne 0) { throw "build failed: $name $platform ($LASTEXITCODE)" }
+            msbuild $proj /nologo /m /v:minimal /p:Configuration=Release /p:Platform=$platform /p:PlatformToolset=$toolset "/p:SolutionDir=$solutionDir" "/p:IDA_SDK=$sdk" /fl "/flp:logfile=$log;verbosity=normal"
+            if ($LASTEXITCODE -ne 0) {
+              Select-String -Path $log -Pattern 'error ' | Select-Object -Last 30 | ForEach-Object { $_.Line }
+              throw "build failed: $name $platform ($LASTEXITCODE)"
+            }
           }
+          Build-One 'scylla\Scylla\Scylla.vcxproj' 'x64'
+          Build-One 'scylla\Scylla\Scylla.vcxproj' 'Win32'
           Build-One 'scylla\HookLibrary\HookLibrary.vcxproj' 'x64'
           Build-One 'scylla\HookLibrary\HookLibrary.vcxproj' 'Win32'
           Build-One 'scylla\InjectorCLI\InjectorCLI.vcxproj' 'x64'
