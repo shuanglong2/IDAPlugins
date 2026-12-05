@@ -206,10 +206,18 @@ jobs:
           $xml = [regex]::Replace($xml, '<IncludePath>[^<]*</IncludePath>', '<IncludePath>$(IDA_SDK)\include;$(IncludePath)</IncludePath>')
           $xml = [regex]::Replace($xml, '<LibraryPath>[^<]*</LibraryPath>', '<LibraryPath>$(IDA_SDK)\lib\x64_win_64;$(LibraryPath)</LibraryPath>')
           [IO.File]::WriteAllText((Resolve-Path $proj), $xml)
-          $version = [IO.File]::ReadAllText((Resolve-Path 'scylla/Scylla/Version.h'))
-          $version = $version.Replace('#define STRW(x) L#x', "#define STRW_PASTE(s) L##s`r`n#define STRW(x) STRW_PASTE(#x)")
-          [IO.File]::WriteAllText((Resolve-Path 'scylla/Scylla/Version.h'), $version)
           $hash = (git -C scylla rev-parse --short HEAD).Trim()
+          $version = [IO.File]::ReadAllText((Resolve-Path 'scylla/Scylla/Version.h'))
+          $version = [regex]::Replace($version, '#define SCYLLA_HIDE_VERSION_STRING_A[^\r\n]*', "#define SCYLLA_HIDE_VERSION_STRING_A `"1.4.1-$hash`"")
+          $version = [regex]::Replace($version, '#define SCYLLA_HIDE_VERSION_STRING_W[^\r\n]*', "#define SCYLLA_HIDE_VERSION_STRING_W L`"1.4.1-$hash`"")
+          [IO.File]::WriteAllText((Resolve-Path 'scylla/Scylla/Version.h'), $version)
+          $sheet = [IO.File]::ReadAllText((Resolve-Path 'scylla/Scylla/scylla.props'))
+          $patched = $sheet.Replace('/Zc:threadSafeInit-', '/Zc:threadSafeInit- /Zc:preprocessor-')
+          if ($patched -eq $sheet) { throw 'scylla.props preprocessor flag was not patched' }
+          [IO.File]::WriteAllText((Resolve-Path 'scylla/Scylla/scylla.props'), $patched)
+          $gen = [IO.File]::ReadAllText((Resolve-Path 'scylla/SCMRevGen/SCMRevGen.vcxproj'))
+          $gen = $gen.Replace('cmd.exe /C "make_scmrev.h.bat"', 'cmd.exe /C exit /b 0')
+          [IO.File]::WriteAllText((Resolve-Path 'scylla/SCMRevGen/SCMRevGen.vcxproj'), $gen)
           $year = Get-Date -Format yyyy
           $stamp = Get-Date -Format 'yyyy-MM-dd HH:mm'
           $scm = @(
@@ -223,6 +231,7 @@ jobs:
             "#define COMPILE_YEAR_W L`"$year`""
           ) -join "`r`n"
           Set-Content -LiteralPath 'scylla/SCMRevGen/scmrev.h' -Value $scm -Encoding ascii
+          Select-String -Path 'scylla/Scylla/Version.h' -Pattern 'VERSION_STRING_' | ForEach-Object { $_.Line }
           Write-Output 'pointed the IDA plugin at the public SDK'
 
       - name: 检查语法并编译 ScyllaHide 与 idahide 依赖
@@ -231,6 +240,8 @@ jobs:
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $has143 = & $vswhere -latest -find 'MSBuild\Microsoft\VC\*\Platforms\x64\PlatformToolsets\v143\Toolset.props'
           if ($has143) { $toolset = 'v143' } else { $toolset = 'v144' }
+          $env:CL = '/Zc:preprocessor-'
+          $env:_CL_ = '/Zc:preprocessor-'
           $sdk = (Resolve-Path 'sdk/src').Path
           $solutionDir = (Resolve-Path 'scylla').Path + '\'
           Write-Output "PlatformToolset=$toolset"
