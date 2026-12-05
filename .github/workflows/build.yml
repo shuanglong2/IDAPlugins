@@ -12,6 +12,7 @@ env:
   IDA_SDK_TAG: v9.5.0-release
   SIGMAKER_SHA: ec2f1f669388b8cccab2e036f369365e94c63ec4
   CODEX_SHA: dc48267360ca06c494b234f30f6764499c27c1e9
+  SCYLLA_SHA: 7e919815003dbd6a312e38913d333186a71922e0
 
 jobs:
   sdk:
@@ -168,4 +169,98 @@ jobs:
         with:
           name: HexRaysCodeXplorer64
           path: dist/HexRaysCodeXplorer64.dll
+          if-no-files-found: error
+
+  scyllahide:
+    needs: sdk
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 恢复 IDA SDK 缓存
+        uses: actions/cache/restore@v4
+        with:
+          path: sdk
+          key: ida-sdk-${{ env.IDA_SDK_TAG }}-include-x64_win_64
+          fail-on-cache-miss: true
+
+      - name: 设置 MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: 获取 ScyllaHide 源码
+        shell: pwsh
+        run: |
+          git init scylla
+          git -C scylla remote add origin https://github.com/TKazer/ScyllaHide-For-IDA9.0RC.git
+          git -C scylla fetch --depth 1 origin ${{ env.SCYLLA_SHA }}
+          git -C scylla checkout --detach FETCH_HEAD
+          Copy-Item scripts/scylla/Directory.Build.props scylla/Directory.Build.props
+          $cpp = 'scylla/ScyllaHideIDAProPlugin/ScyllaHideIDAProPlugin.cpp'
+          $text = Get-Content -LiteralPath $cpp | Where-Object { $_ -notmatch 'pragma comment\(lib' }
+          Set-Content -LiteralPath $cpp -Value $text -Encoding utf8
+          Write-Output 'removed hardcoded ida.lib pragma'
+
+      - name: 检查语法并编译 ScyllaHide 与 idahide 依赖
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $has143 = & $vswhere -latest -find 'MSBuild\Microsoft\VC\*\Platforms\x64\PlatformToolsets\v143\Toolset.props'
+          if ($has143) { $toolset = 'v143' } else { $toolset = 'v144' }
+          $sdk = (Resolve-Path 'sdk/src').Path
+          Write-Output "PlatformToolset=$toolset"
+          $logs = @()
+          function Build-One([string]$proj, [string]$platform) {
+            $name = [IO.Path]::GetFileNameWithoutExtension($proj)
+            $log = "$name-$platform.log"
+            Write-Output "---- $name $platform ----"
+            msbuild $proj /nologo /m /v:minimal /p:Configuration=Release /p:Platform=$platform /p:PlatformToolset=$toolset "/p:IDA_SDK=$sdk" /fl "/flp:logfile=$log;verbosity=normal"
+            if ($LASTEXITCODE -ne 0) { throw "build failed: $name $platform ($LASTEXITCODE)" }
+          }
+          Build-One 'scylla\HookLibrary\HookLibrary.vcxproj' 'x64'
+          Build-One 'scylla\HookLibrary\HookLibrary.vcxproj' 'Win32'
+          Build-One 'scylla\InjectorCLI\InjectorCLI.vcxproj' 'x64'
+          Build-One 'scylla\InjectorCLI\InjectorCLI.vcxproj' 'Win32'
+          Build-One 'scylla\ScyllaHideIDAServer\ScyllaHideIDAServer.vcxproj' 'x64'
+          Build-One 'scylla\ScyllaHideIDAProPlugin\ScyllaHideIDAProPlugin.vcxproj' 'x64'
+          Write-Output '--- 语法检查 ---'
+          $logs = Get-ChildItem -Filter '*.log'
+          $errors = @(Select-String -Path $logs.FullName -Pattern ': error |error C\d+|error LNK')
+          $warnings = @(Select-String -Path $logs.FullName -Pattern ': warning |warning C\d+')
+          $errors | Select-Object -First 40 | ForEach-Object { $_.Line }
+          Write-Output ("errors={0} warnings={1}" -f $errors.Count, $warnings.Count)
+
+      - name: 组装插件目录
+        shell: pwsh
+        run: |
+          $dest = 'dist/scyllahide'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          $wanted = @{
+            'HookLibraryx64.dll' = 'HookLibraryx64.dll'
+            'HookLibraryx86.dll' = 'HookLibraryx86.dll'
+            'InjectorCLIx64.exe' = 'InjectorCLIx64.exe'
+            'InjectorCLIx86.exe' = 'InjectorCLIx86.exe'
+            'ScyllaHideIDAProPlugin.dll' = 'ScyllaHideIDAProPlugin.dll'
+          }
+          $found = Get-ChildItem scylla -Recurse -File | Where-Object { $_.Extension -in '.dll','.exe' -and $_.FullName -notmatch '\\obj\\' }
+          $found | ForEach-Object { Write-Output $_.FullName }
+          foreach ($name in $wanted.Keys) {
+            $hit = $found | Where-Object { $_.Name -eq $name } | Select-Object -First 1
+            if (-not $hit) { throw "missing $name" }
+            Copy-Item $hit.FullName (Join-Path $dest $wanted[$name])
+          }
+          $server = $found | Where-Object { $_.Name -match '^ScyllaHideIDAServer.*\.exe$' -and $_.FullName -match '\\x64\\' } | Select-Object -First 1
+          if (-not $server) { $server = $found | Where-Object { $_.Name -match '^ScyllaHideIDAServer.*\.exe$' } | Select-Object -First 1 }
+          if (-not $server) { throw 'IDA server executable missing' }
+          Copy-Item $server.FullName (Join-Path $dest 'ScyllaHideIDAServerx64.exe')
+          Copy-Item 'scylla/ConfigCollection/scylla_hide.ini' (Join-Path $dest 'scylla_hide.ini')
+          Copy-Item 'idahide/ida-plugin.json' (Join-Path $dest 'ida-plugin.json')
+          Copy-Item 'idahide/idahide_plugin.py' (Join-Path $dest 'idahide_plugin.py')
+          Get-ChildItem $dest | ForEach-Object { '{0} {1}' -f $_.Name, $_.Length }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scyllahide-idahide
+          path: dist/scyllahide
           if-no-files-found: error

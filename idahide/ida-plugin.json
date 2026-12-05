@@ -1,0 +1,11 @@
+{
+  "IDAMetadataDescriptorVersion": 1,
+  "plugin": {
+    "name": "idahide",
+    "entryPoint": "idahide_plugin.py",
+    "version": "1.0.0",
+    "description": "Inject ScyllaHide into the process IDA is debugging",
+    "idaVersions": ["9.4", "9.5"],
+    "platforms": ["windows-x86_64"]
+  }
+}
